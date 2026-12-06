@@ -113,7 +113,21 @@ Folgende Felder können konfiguriert werden:
 
 Nach dem Speichern startet der ESP32 neu und verbindet sich mit dem konfigurierten WLAN.
 
-> Um die Konfiguration zurückzusetzen, NVS-Partition löschen:
+### Portal erneut öffnen (z. B. WLAN wechseln)
+
+Auch mit gültiger Konfiguration lässt sich das Portal ohne USB wieder starten:
+den ESP32 **dreimal kurz hintereinander einschalten** und jeweils nach
+1–2 Sekunden wieder vom Strom nehmen (oder dreimal kurz nacheinander die
+EN/Reset-Taste drücken). Beim dritten Start öffnet er den Accesspoint
+`weathernode-<CHIPID>`; das Formular ist mit den gespeicherten Werten
+vorbelegt, es müssen nur die geänderten Felder (z. B. WLAN SSID/Passwort)
+angepasst werden.
+
+Bleibt der ESP32 nach dem Einschalten länger als 3 Sekunden an, wird der
+Zähler zurückgesetzt. Timer-Wakeups aus dem Deep Sleep zählen nicht und
+werden nicht verzögert.
+
+> Um die Konfiguration komplett zurückzusetzen, NVS-Partition löschen:
 > ```bash
 > espflash erase-flash
 > ```

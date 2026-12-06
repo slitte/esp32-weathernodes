@@ -233,7 +233,19 @@ pub fn run(modem: Modem, sysloop: EspSystemEventLoop, i2c0: I2C0, adc1: ADC1) ->
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(1883u16);
             let user = params.get("mqtt_user").cloned().unwrap_or_default();
-            let pass = params.get("mqtt_password").cloned().unwrap_or_default();
+            let pass_form = params.get("mqtt_password").cloned().unwrap_or_default();
+            // Empty password field means "use the saved one" – same rule as
+            // /update (preserve_credentials).  Without this the test fails with
+            // "refused" on brokers that require a login although saving works.
+            let pass = if pass_form.is_empty() {
+                config::load_from_nvs()
+                    .ok()
+                    .flatten()
+                    .map(|c| c.mqtt_password)
+                    .unwrap_or_default()
+            } else {
+                pass_form
+            };
 
             let r = test_mqtt_connection(&ws, &srv, port, &user, &pass);
             let json = format!(r#"{{"ok":{},"msg":{:?}}}"#, r.ok, r.msg);

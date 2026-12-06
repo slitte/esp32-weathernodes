@@ -3,7 +3,8 @@
 //! Boot sequence:
 //!   1. Initialise UART logger.
 //!   2. Log wakeup reason (mirrors Arduino's print_wakeup_reason).
-//!   3. Load config from NVS.
+//!   3. Multi-reset check: three quick power cycles force the config portal.
+//!   4. Load config from NVS.
 //!      • Config found  → measurement mode  (Step 3+)
 //!      • Config absent → AP config portal  (Step 2)
 
@@ -21,6 +22,12 @@ mod sensor;
 
 const TAG: &str = "main";
 
+/// Number of consecutive quick power cycles that force the config portal.
+const MULTI_RESET_COUNT: u32 = 3;
+/// After a cold boot the node waits this long before it clears the counter.
+/// Cutting power inside this window makes the boot count as "quick".
+const MULTI_RESET_WINDOW_MS: u64 = 3000;
+
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
     EspLogger::initialize_default();
@@ -31,6 +38,16 @@ fn main() -> anyhow::Result<()> {
 
     let peripherals = Peripherals::take()?;
     let sysloop = EspSystemEventLoop::take()?;
+
+    // Three quick power cycles → open the config portal even though a valid
+    // config exists (e.g. to move the node to a different WiFi).  The portal
+    // pre-fills the saved values, so only the changed fields need editing.
+    if multi_reset_requested() {
+        log::warn!(target: TAG,
+            "{MULTI_RESET_COUNT} quick power cycles detected – starting config portal");
+        ap_mode::run(peripherals.modem, sysloop, peripherals.i2c0, peripherals.adc1)?;
+        unreachable!();
+    }
 
     match config::load_from_nvs() {
         Ok(Some(cfg)) => {
@@ -68,6 +85,51 @@ fn main() -> anyhow::Result<()> {
     }
 
     unreachable!()
+}
+
+// ---------------------------------------------------------------------------
+// Multi-reset detector
+// ---------------------------------------------------------------------------
+
+/// `true` for a power-on or EN/reset-button boot.  Deep-sleep wakeups, software
+/// restarts (portal "save"), panics and brownouts do not count, so a weak
+/// battery cannot push the node into the portal by accident.
+fn is_cold_boot() -> bool {
+    use esp_idf_sys::{
+        esp_reset_reason, esp_reset_reason_t_ESP_RST_EXT as EXT,
+        esp_reset_reason_t_ESP_RST_POWERON as POWERON,
+    };
+    let reason = unsafe { esp_reset_reason() };
+    reason == POWERON || reason == EXT
+}
+
+/// Count cold boots in NVS.  Returns `true` once `MULTI_RESET_COUNT` cold boots
+/// happened in a row, each interrupted within `MULTI_RESET_WINDOW_MS`.
+///
+/// A boot that survives the window clears the counter, so normal power-ups
+/// only cost the window once and timer wakeups are not delayed at all.
+fn multi_reset_requested() -> bool {
+    if !is_cold_boot() {
+        return false;
+    }
+    let count = match config::bump_boot_counter() {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!(target: TAG, "Multi-reset counter unavailable: {e}");
+            return false;
+        }
+    };
+    log::info!(target: TAG, "Cold boot {count}/{MULTI_RESET_COUNT} (multi-reset detector)");
+
+    let requested = count >= MULTI_RESET_COUNT;
+    if !requested {
+        // Power cut during this sleep leaves the counter in place.
+        std::thread::sleep(std::time::Duration::from_millis(MULTI_RESET_WINDOW_MS));
+    }
+    if let Err(e) = config::clear_boot_counter() {
+        log::warn!(target: TAG, "Multi-reset counter not cleared: {e}");
+    }
+    requested
 }
 
 // ---------------------------------------------------------------------------
