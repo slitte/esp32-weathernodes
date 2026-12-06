@@ -178,6 +178,7 @@ const K_SEND_TEMP:  &str = "send_temp"; //  9
 const K_SEND_PRES: &str = "send_pres"; //  9
 const K_SEND_HUMI: &str = "send_humi"; //  9
 const K_SEND_BAT: &str = "send_bat"; //  8
+const K_BOOT_CNT: &str = "boot_cnt"; //  8  (multi-reset detector, not part of Config)
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -302,4 +303,34 @@ pub fn save_to_nvs(c: &Config) -> Result<(), ConfigError> {
     )?;
     set_str(&mut nvs, K_SEND_BAT, if c.send_battery { "1" } else { "0" })?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Multi-reset detector (cold-boot counter)
+// ---------------------------------------------------------------------------
+
+/// Increment the persistent cold-boot counter and return the new value.
+///
+/// Used by the multi-reset detector in `main.rs`: the counter survives a power
+/// cut (RTC memory would not), so several quick power cycles add up.
+pub fn bump_boot_counter() -> Result<u32, ConfigError> {
+    let _lock = NVS_LOCK
+        .lock()
+        .map_err(|_| ConfigError::Storage("NVS mutex poisoned".into()))?;
+    let mut nvs = open_nvs()?;
+    let count = get_str(&nvs, K_BOOT_CNT)?
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0)
+        .saturating_add(1);
+    set_str(&mut nvs, K_BOOT_CNT, &count.to_string())?;
+    Ok(count)
+}
+
+/// Reset the cold-boot counter to zero.
+pub fn clear_boot_counter() -> Result<(), ConfigError> {
+    let _lock = NVS_LOCK
+        .lock()
+        .map_err(|_| ConfigError::Storage("NVS mutex poisoned".into()))?;
+    let mut nvs = open_nvs()?;
+    set_str(&mut nvs, K_BOOT_CNT, "0")
 }

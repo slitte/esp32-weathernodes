@@ -258,6 +258,15 @@ Die Konfiguration wird einmalig über das AP-Portal eingetragen und dann dauerha
 im Flash-NVS gespeichert. Beim nächsten Boot (auch nach Deep Sleep) wird sie
 aus dem NVS geladen – kein Datenverlust durch Neustart.
 
+**Portal ohne USB erneut öffnen (Multi-Reset):**
+
+`main.rs` zählt Kaltstarts (Reset-Grund `POWERON` oder `EXT`) im NVS-Schlüssel
+`boot_cnt`. Nach jedem Kaltstart wartet die Firmware `MULTI_RESET_WINDOW_MS`
+(3 s) und setzt den Zähler dann auf 0. Wird der Strom innerhalb dieses Fensters
+getrennt, bleibt der Zähler stehen; beim dritten solchen Start in Folge
+(`MULTI_RESET_COUNT`) startet `ap_mode::run()` trotz gültiger Konfiguration.
+Deep-Sleep-Wakeups, Software-Neustarts, Panics und Brownouts zählen nicht.
+
 **NVS löschen / Werksreset:**
 
 ```bash
